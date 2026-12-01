@@ -167,7 +167,8 @@ def load_status():
             device = cur.fetchone()
             cur.execute(
                 """SELECT c.class_id, c.temperature, c.humidity, c.motion, c.fan_on,
-                          c.desired_fan_on, c.control_mode, c.sensor_updated_at, c.updated_at,
+                          c.desired_fan_on, c.control_mode, c.temperature_threshold,
+                          c.sensor_updated_at, c.updated_at,
                           EXISTS (SELECT 1 FROM fan_commands f
                                   WHERE f.class_id=c.class_id AND f.status='pending') AS has_pending_command
                    FROM classroom_state c ORDER BY c.class_id"""
@@ -188,6 +189,7 @@ def load_status():
             "fan_on": bool(row["fan_on"]),
             "desired_fan_on": bool(row["desired_fan_on"]),
             "control_mode": row["control_mode"],
+            "temperature_threshold": float(row["temperature_threshold"]),
             "command_pending": bool(row["has_pending_command"]),
             "sensor_updated_at": timestamp_text(row["sensor_updated_at"]),
             "updated_at": timestamp_text(row["updated_at"]),
@@ -343,6 +345,7 @@ def device_commands():
                 cur.execute("UPDATE device_state SET last_seen=NOW() WHERE id=1")
                 cur.execute(
                     """SELECT c.class_id, c.desired_fan_on, c.control_mode, c.control_version,
+                              c.temperature_threshold,
                               COALESCE((SELECT MAX(f.id) FROM fan_commands f
                                         WHERE f.class_id=c.class_id AND f.status='pending'), 0) AS command_id
                        FROM classroom_state c ORDER BY c.class_id"""
@@ -351,7 +354,8 @@ def device_commands():
         classes = {row["class_id"]: {"command_id": int(row["command_id"]),
                                      "fan_on": bool(row["desired_fan_on"]),
                                      "control_mode": row["control_mode"],
-                                     "control_version": int(row["control_version"])} for row in rows}
+                                     "control_version": int(row["control_version"]),
+                                     "temperature_threshold": float(row["temperature_threshold"])} for row in rows}
         if set(classes) != VALID_CLASSES:
             return jsonify({"ok": False, "error": "Kelas A dan B belum diinisialisasi."}), 503
         return jsonify({"ok": True, "classes": classes})
@@ -426,6 +430,44 @@ def physical_control_sync():
                     add_fan_log(cur, cid, fan_on, "physical_button")
                 cur.execute("UPDATE device_state SET last_seen=NOW() WHERE id=1")
         return jsonify({"ok": True, "class_id": cid, "fan_on": fan_on})
+    except Exception:
+        return database_error()
+
+
+@app.post("/api/temperature-threshold")
+@admin_required
+@csrf_required
+def update_temperature_threshold():
+    data = json_object()
+    if not data:
+        return jsonify({"ok": False, "error": "Payload JSON tidak valid."}), 400
+    cid = class_id_value(data.get("class_id"))
+    threshold = numeric_value(data.get("temperature_threshold"))
+    if cid is None or threshold is None or not 18.0 <= threshold <= 40.0:
+        return jsonify({"ok": False, "error": "class_id harus A/B dan suhu harus 18–40 °C."}), 400
+    try:
+        with db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE classroom_state
+                       SET temperature_threshold=%s, control_version=control_version + 1, updated_at=NOW()
+                       WHERE class_id=%s
+                       RETURNING class_id, temperature_threshold, control_version""",
+                    (threshold, cid),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return jsonify({"ok": False, "error": f"Kelas {cid} belum diinisialisasi."}), 503
+                cur.execute(
+                    "UPDATE fan_commands SET status='superseded' WHERE class_id=%s AND status='pending'",
+                    (cid,),
+                )
+        return jsonify({
+            "ok": True,
+            "class_id": row["class_id"],
+            "temperature_threshold": float(row["temperature_threshold"]),
+            "control_version": int(row["control_version"]),
+        })
     except Exception:
         return database_error()
 
