@@ -51,14 +51,14 @@ DHT11 failure is represented by `temperature: null` and `humidity: null`. `motio
 
 ## `GET /api/device/commands`
 
-Device token required. Returns control state and any pending dashboard command:
+Device token required. Returns control state, each room's saved threshold, and any pending dashboard command:
 
 ```json
 {
   "ok": true,
   "classes": {
-    "A": {"command_id": 41, "fan_on": true, "control_mode": "MANUAL", "control_version": 3},
-    "B": {"command_id": 0, "fan_on": false, "control_mode": "AUTO", "control_version": 0}
+    "A": {"command_id": 41, "fan_on": true, "control_mode": "MANUAL", "control_version": 3, "temperature_threshold": 30.0},
+    "B": {"command_id": 0, "fan_on": false, "control_mode": "AUTO", "control_version": 0, "temperature_threshold": 28.0}
   }
 }
 ```
@@ -86,6 +86,16 @@ Device token required. Synchronizes a physical button toggle to the cloud:
 ```
 
 The API sets that room to MANUAL, increments its control version, and supersedes pending dashboard commands so a stale remote command cannot override the physical button.
+
+## `POST /api/temperature-threshold`
+
+Dashboard session + CSRF required. Saves the automatic temperature threshold for one classroom (18–40°C):
+
+```json
+{"class_id":"A","temperature_threshold":29.5}
+```
+
+The value is persisted per class in `classroom_state`, returned through `/api/status` and `/api/device/commands`, and applied by ESP32 locally. Future edits do not require a firmware re-upload.
 
 ## `POST /api/control`
 
