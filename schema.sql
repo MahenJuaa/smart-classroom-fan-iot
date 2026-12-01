@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS classroom_state (
     fan_on BOOLEAN NOT NULL DEFAULT FALSE,
     desired_fan_on BOOLEAN NOT NULL DEFAULT FALSE,
     control_mode TEXT NOT NULL DEFAULT 'AUTO',
+    temperature_threshold DOUBLE PRECISION NOT NULL DEFAULT 30.0,
     control_version BIGINT NOT NULL DEFAULT 0,
     sensor_updated_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -55,8 +56,22 @@ ALTER TABLE classroom_state
     ADD COLUMN IF NOT EXISTS control_mode TEXT NOT NULL DEFAULT 'AUTO';
 ALTER TABLE classroom_state
     ADD COLUMN IF NOT EXISTS control_version BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE classroom_state
+    ADD COLUMN IF NOT EXISTS temperature_threshold DOUBLE PRECISION NOT NULL DEFAULT 30.0;
 ALTER TABLE fan_commands
     ADD COLUMN IF NOT EXISTS control_mode TEXT NOT NULL DEFAULT 'MANUAL';
+
+DO $
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'classroom_state_valid_temperature_threshold'
+    ) THEN
+        ALTER TABLE classroom_state
+            ADD CONSTRAINT classroom_state_valid_temperature_threshold
+            CHECK (temperature_threshold BETWEEN 18 AND 40);
+    END IF;
+END $;
 
 DO $$
 BEGIN
