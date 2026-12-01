@@ -276,16 +276,18 @@ void pollRemoteCommands() {
     RoomState& room = *rooms[i];
     if (!classes[room.id].is<JsonObject>()) continue;
     JsonObject item = classes[room.id].as<JsonObject>();
+    // Temperature configuration is authoritative even when there is no fan command.
+    float threshold = item["temperature_threshold"] | 30.0f;
+    if (isfinite(threshold) && threshold >= 18.0f && threshold <= 40.0f) {
+      room.temperatureThreshold = threshold;
+    }
+
     long commandId = item["command_id"] | 0L;
     if (commandId <= 0 || commandId == room.lastCommandId) continue;
 
     bool desiredFanOn = item["fan_on"] | false;
     const char* modeText = item["control_mode"] | "MANUAL";
     bool setAuto = (String(modeText).equalsIgnoreCase("AUTO"));
-    float threshold = item["temperature_threshold"] | 30.0f;
-    if (isfinite(threshold) && threshold >= 18.0f && threshold <= 40.0f) {
-      room.temperatureThreshold = threshold;
-    }
 
     NetEvent event{NET_REMOTE_COMMAND, i, desiredFanOn, setAuto, commandId};
     if (netEventQueue) xQueueSend(netEventQueue, &event, 0);
