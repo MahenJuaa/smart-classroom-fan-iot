@@ -64,7 +64,6 @@ PASTE_ROOT_CA_CERTIFICATE_HERE
 )EOF";
 
 // ---------------- SYSTEM CONFIGURATION ----------------
-static const float TEMP_THRESHOLD_C = 30.0f;
 static const uint32_t NO_MOTION_TIMEOUT_MS = 5UL * 60UL * 1000UL;
 static const uint32_t DHT_INTERVAL_MS = 3000;
 static const uint32_t BUTTON_DEBOUNCE_MS = 45;
@@ -84,6 +83,7 @@ struct RoomState {
   uint8_t buttonPin;
   float temperature = NAN;
   float humidity = NAN;
+  float temperatureThreshold = 30.0f;
   bool dhtValid = false;
   bool motion = false;
   bool fanOn = false;
@@ -111,6 +111,7 @@ struct RoomSnapshot {
   float temperature;
   float humidity;
   bool dhtValid;
+  float temperatureThreshold;
   bool motion;
   bool fanOn;
   bool localControlDirty;
@@ -122,7 +123,7 @@ struct RoomSnapshot {
 RoomSnapshot snapshotRoom(RoomState& room) {
   if (stateMutex) xSemaphoreTake(stateMutex, portMAX_DELAY);
   RoomSnapshot snapshot{
-    room.temperature, room.humidity, room.dhtValid, room.motion, room.fanOn,
+    room.temperature, room.humidity, room.dhtValid, room.temperatureThreshold, room.motion, room.fanOn,
     room.localControlDirty, room.localControlRevision,
     room.initializedFromCloud, room.lastControlVersion
   };
@@ -179,14 +180,14 @@ void applyAutomaticControl(RoomState& room, uint32_t now) {
 
   const RoomSnapshot state = snapshotRoom(room);
   // Fail-safe: without a valid temperature reading, do not start automatically.
-  if (!state.dhtValid || state.temperature < TEMP_THRESHOLD_C) {
+  if (!state.dhtValid || state.temperature < state.temperatureThreshold) {
     setFan(room, false, !state.dhtValid ? "sensor suhu tidak valid" : "suhu di bawah ambang");
     return;
   }
 
   if (state.motion) {
     room.lastMotionMs = now;
-    setFan(room, true, "suhu >= 30 C dan gerakan terdeteksi");
+    setFan(room, true, "suhu melewati ambang dan gerakan terdeteksi");
   } else if (state.fanOn && (uint32_t)(now - room.lastMotionMs) >= NO_MOTION_TIMEOUT_MS) {
     setFan(room, false, "tidak ada gerakan selama 5 menit");
   }
@@ -307,7 +308,7 @@ void pollRemoteCommands() {
   String response = http.getString();
   http.end();
 
-  StaticJsonDocument<768> doc;
+  StaticJsonDocument<896> doc;
   if (deserializeJson(doc, response) || doc["ok"] != true || !doc["classes"].is<JsonObject>()) {
     Serial.println("Respons commands tidak valid.");
     return;
@@ -327,6 +328,12 @@ void pollRemoteCommands() {
     bool desiredFanOn = item["fan_on"] | false;
     const char* modeText = item["control_mode"] | "AUTO";
     bool setAuto = (String(modeText).equalsIgnoreCase("AUTO"));
+    float threshold = item["temperature_threshold"] | 30.0f;
+    if (isfinite(threshold) && threshold >= 18.0f && threshold <= 40.0f) {
+      if (stateMutex) xSemaphoreTake(stateMutex, portMAX_DELAY);
+      room.temperatureThreshold = threshold;
+      if (stateMutex) xSemaphoreGive(stateMutex);
+    }
 
     NetEvent event{NET_REMOTE_COMMAND, i, desiredFanOn, setAuto, commandId, controlVersion};
     if (netEventQueue && xQueueSend(netEventQueue, &event, 0) == pdTRUE) {
