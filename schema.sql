@@ -61,7 +61,7 @@ ALTER TABLE classroom_state
 ALTER TABLE fan_commands
     ADD COLUMN IF NOT EXISTS control_mode TEXT NOT NULL DEFAULT 'MANUAL';
 
-DO $
+DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
@@ -71,7 +71,7 @@ BEGIN
             ADD CONSTRAINT classroom_state_valid_temperature_threshold
             CHECK (temperature_threshold BETWEEN 18 AND 40);
     END IF;
-END $;
+END $$;
 
 DO $$
 BEGIN
